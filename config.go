@@ -140,6 +140,8 @@ func (c *Config) EnvVarName(key string) string {
 	return envName(prefix, key)
 }
 
+var keyReplacer = strings.NewReplacer("-", "_", ".", "_", " ", "_")
+
 func envName(prefix, key string) string {
 	norm := strings.ToUpper(normalizeKey(key))
 	if prefix == "" {
@@ -149,15 +151,11 @@ func envName(prefix, key string) string {
 }
 
 func normalizePrefix(prefix string) string {
-	p := strings.TrimSpace(prefix)
-	p = strings.TrimRight(p, "_")
-	return strings.ToUpper(normalizeKey(p))
+	return strings.ToUpper(strings.TrimRight(normalizeKey(prefix), "_"))
 }
 
 func normalizeKey(key string) string {
-	k := strings.TrimSpace(strings.ToLower(key))
-	r := strings.NewReplacer("-", "_", ".", "_", " ", "_")
-	return r.Replace(k)
+	return keyReplacer.Replace(strings.TrimSpace(strings.ToLower(key)))
 }
 
 // SetDefault sets a value in the SourceDefault layer.
@@ -182,6 +180,12 @@ func (c *Config) setLocked(key string, val any, src Source) {
 	if nk == "" {
 		return
 	}
+	if c.layers == nil {
+		c.layers = make(map[Source]map[string]any)
+	}
+	if c.rawKeys == nil {
+		c.rawKeys = make(map[string]string)
+	}
 	if _, ok := c.layers[src]; !ok {
 		c.layers[src] = make(map[string]any)
 	}
@@ -189,6 +193,13 @@ func (c *Config) setLocked(key string, val any, src Source) {
 	if _, exists := c.rawKeys[nk]; !exists || src == SourceFlag || src == SourceDefault {
 		c.rawKeys[nk] = key
 	}
+}
+
+func (c *Config) effectivePrecedence() []Source {
+	if len(c.precedence) == 0 {
+		return DefaultPrecedence
+	}
+	return c.precedence
 }
 
 // LoadEnv imports environment variables matching EnvPrefix (or all environment
@@ -200,7 +211,11 @@ func (c *Config) LoadEnv() {
 	if c.envPrefix != "" {
 		prefix = c.envPrefix + "_"
 	}
-	for _, entry := range c.environ() {
+	environ := c.environ
+	if environ == nil {
+		environ = os.Environ
+	}
+	for _, entry := range environ() {
 		k, v, ok := strings.Cut(entry, "=")
 		if !ok {
 			continue
@@ -235,16 +250,20 @@ func (c *Config) lookup(key string) (any, Source) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	for _, src := range c.precedence {
+	lookupEnv := c.lookupEnv
+	if lookupEnv == nil {
+		lookupEnv = os.LookupEnv
+	}
+	for _, src := range c.effectivePrecedence() {
 		if m, ok := c.layers[src]; ok {
 			if v, exists := m[nk]; exists {
 				return v, src
 			}
 		}
 		// Also perform live env lookup so env vars set after New() are visible.
-		if src == SourceEnv && c.lookupEnv != nil {
+		if src == SourceEnv {
 			evName := envName(c.envPrefix, key)
-			if v, ok := c.lookupEnv(evName); ok {
+			if v, ok := lookupEnv(evName); ok {
 				return v, SourceEnv
 			}
 		}
@@ -264,9 +283,10 @@ func (c *Config) All() map[string]any {
 	defer c.mu.RUnlock()
 
 	out := make(map[string]any)
+	prec := c.effectivePrecedence()
 	// Iterate lowest to highest precedence.
-	for i := len(c.precedence) - 1; i >= 0; i-- {
-		src := c.precedence[i]
+	for i := len(prec) - 1; i >= 0; i-- {
+		src := prec[i]
 		for nk, val := range c.layers[src] {
 			out[c.rawKeys[nk]] = val
 		}
@@ -290,6 +310,9 @@ func (c *Config) Redacted() map[string]any {
 func (c *Config) ApplyToEnv() error {
 	all := c.All()
 	for _, k := range slices.Sorted(maps.Keys(all)) {
+		if all[k] == nil {
+			continue
+		}
 		ev := c.EnvVarName(k)
 		if err := os.Setenv(ev, fmt.Sprint(all[k])); err != nil {
 			return err

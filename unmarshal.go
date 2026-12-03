@@ -36,30 +36,27 @@ func (c *Config) unmarshalStruct(prefix string, st reflect.Value) error {
 		if !fv.CanSet() {
 			continue
 		}
-		name, skip := fieldKey(sf)
+		name, explicit, skip := fieldKey(sf)
 		if skip {
 			continue
 		}
+		inline := sf.Anonymous && !explicit
 		fullKey := name
-		if prefix != "" && !sf.Anonymous {
+		if prefix != "" && !inline {
 			fullKey = prefix + "." + name
-		} else if sf.Anonymous && prefix != "" {
+		} else if inline {
 			fullKey = prefix
 		}
 
 		if fv.Kind() == reflect.Struct && fv.Type() != durationType {
-			nextPrefix := fullKey
-			if sf.Anonymous {
-				nextPrefix = prefix
-			}
-			if err := c.unmarshalStruct(nextPrefix, fv); err != nil {
+			if err := c.unmarshalStruct(fullKey, fv); err != nil {
 				return err
 			}
 			continue
 		}
 
 		val, ok := c.Get(fullKey)
-		if !ok {
+		if !ok || val == nil {
 			continue
 		}
 		if err := assignValue(fv, val); err != nil {
@@ -69,19 +66,19 @@ func (c *Config) unmarshalStruct(prefix string, st reflect.Value) error {
 	return nil
 }
 
-func fieldKey(sf reflect.StructField) (string, bool) {
+func fieldKey(sf reflect.StructField) (name string, explicit bool, skip bool) {
 	for _, tagName := range []string{"appconf", "json", "yaml", "toml"} {
 		if raw, ok := sf.Tag.Lookup(tagName); ok {
-			name, _, _ := strings.Cut(raw, ",")
-			if name == "-" {
-				return "", true
+			tag, _, _ := strings.Cut(raw, ",")
+			if tag == "-" {
+				return "", false, true
 			}
-			if name != "" {
-				return name, false
+			if tag != "" {
+				return tag, true, false
 			}
 		}
 	}
-	return strings.ToLower(sf.Name), false
+	return strings.ToLower(sf.Name), false, false
 }
 
 func assignValue(fv reflect.Value, val any) error {
@@ -110,12 +107,28 @@ func assignValue(fv reflect.Value, val any) error {
 		if err != nil {
 			return err
 		}
+		if fv.OverflowInt(n) {
+			return fmt.Errorf("value %d overflows %s", n, fv.Type())
+		}
 		fv.SetInt(n)
+		return nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		u, err := toUint64(val)
+		if err != nil {
+			return err
+		}
+		if fv.OverflowUint(u) {
+			return fmt.Errorf("value %d overflows %s", u, fv.Type())
+		}
+		fv.SetUint(u)
 		return nil
 	case reflect.Float32, reflect.Float64:
 		f, err := toFloat64(val)
 		if err != nil {
 			return err
+		}
+		if fv.OverflowFloat(f) {
+			return fmt.Errorf("value %g overflows %s", f, fv.Type())
 		}
 		fv.SetFloat(f)
 		return nil
@@ -128,30 +141,29 @@ func assignValue(fv reflect.Value, val any) error {
 
 func assignSlice(fv reflect.Value, val any) error {
 	elemType := fv.Type().Elem()
+	var converted any
+	var err error
 	if elemType == durationType {
-		ds, err := toDurations(val)
-		if err != nil {
-			return err
+		converted, err = toDurations(val)
+	} else {
+		switch elemType.Kind() {
+		case reflect.String:
+			converted, err = toStrings(val)
+		case reflect.Int:
+			converted, err = toInts(val)
+		case reflect.Int64:
+			converted, err = toInt64s(val)
+		case reflect.Float64:
+			converted, err = toFloat64s(val)
+		case reflect.Bool:
+			converted, err = toBools(val)
+		default:
+			return fmt.Errorf("unsupported slice element %s", elemType)
 		}
-		fv.Set(reflect.ValueOf(ds))
-		return nil
 	}
-	switch elemType.Kind() {
-	case reflect.String:
-		ss, err := toStrings(val)
-		if err != nil {
-			return err
-		}
-		fv.Set(reflect.ValueOf(ss))
-		return nil
-	case reflect.Int:
-		is, err := toInts(val)
-		if err != nil {
-			return err
-		}
-		fv.Set(reflect.ValueOf(is))
-		return nil
-	default:
-		return fmt.Errorf("unsupported slice element %s", elemType)
+	if err != nil {
+		return err
 	}
+	fv.Set(reflect.ValueOf(converted).Convert(fv.Type()))
+	return nil
 }
