@@ -386,7 +386,7 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 				t.Fatalf("expected error for %s", k)
 			}
 		}
-		if cfg.GetInt("i32") != 32 || cfg.GetInt64("u") != 7 || cfg.GetInt64("u64") != 8 || cfg.GetInt64("str_num") != 123 || cfg.GetInt64("str_float_num") != 45 {
+		if cfg.GetInt("i32") != 32 || cfg.GetInt64("u") != 7 || cfg.GetInt64("u64") != 8 || cfg.GetInt64("b_f64") != 1 || cfg.GetInt64("str_num") != 123 || cfg.GetInt64("str_float_num") != 45 {
 			t.Fatalf("unexpected int conversions")
 		}
 		if _, _, err := cfg.LookupInt64("str_bad_num"); err == nil {
@@ -465,6 +465,33 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 		if err := cfg.LoadDotEnv(filepath.Join(t.TempDir(), "missing.env")); err == nil {
 			t.Fatal("expected LoadDotEnv error")
 		}
+		envDir := t.TempDir()
+		envFile := filepath.Join(envDir, ".env.custom")
+		if err := os.WriteFile(envFile, []byte("CUSTOM_DOTENV=ok\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.LoadDotEnv(envFile); err != nil || cfg.GetString("custom_dotenv") != "ok" {
+			t.Fatalf("expected LoadDotEnv to succeed, got %v", err)
+		}
+		if err := cfg.LoadDotEnvIfExists(envDir); err == nil {
+			t.Fatal("expected LoadDotEnvIfExists error on directory")
+		}
+		badExt := filepath.Join(envDir, "bad.ini")
+		if err := os.WriteFile(badExt, []byte("a=1\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.LoadFile(badExt); err == nil {
+			t.Fatal("expected unsupported extension error")
+		}
+		const dotenvSetEnvKey = "TEST_APPCONF_DOTENV_EXPORT"
+		t.Cleanup(func() { _ = os.Unsetenv(dotenvSetEnvKey) })
+		dotCfg, err := appconf.ParseDotEnv([]byte(dotenvSetEnvKey+"=yes\n"), appconf.WithSetEnv(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dotCfg.GetString(dotenvSetEnvKey) != "yes" || os.Getenv(dotenvSetEnvKey) != "yes" {
+			t.Fatalf("expected ParseDotEnv WithSetEnv export")
+		}
 		// Large line triggers scanner error in parseDotEnvLines.
 		huge := "KEY=" + strings.Repeat("a", 70*1024)
 		if err := cfg.ParseDotEnv([]byte(huge)); err == nil {
@@ -489,8 +516,11 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 		cfg.SetDefault("unsup_slice", []string{"a"})
 		cfg.SetDefault("sub.val", "hello")
 
-		if err := cfg.ParseYAML([]byte("a:\n  b: c\n")); err != nil {
+		if err := cfg.ParseYAML([]byte("a:\n  b: c\nnested_int:\n  1: one\n")); err != nil {
 			t.Fatal(err)
+		}
+		if cfg.GetString("nested_int.1") != "one" {
+			t.Fatalf("expected nested_int.1=one, got %q", cfg.GetString("nested_int.1"))
 		}
 
 		type Embedded struct {
@@ -588,6 +618,11 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 		}
 		if fmt.Sprint(os.Getenv("APPCONF_COV_A")) != "2" {
 			t.Fatalf("expected APPCONF_COV_A=2")
+		}
+		badEnvCfg := appconf.New()
+		badEnvCfg.SetDefault("bad=key", "1")
+		if err := badEnvCfg.ApplyToEnv(); err == nil {
+			t.Fatal("expected ApplyToEnv error for invalid env var name")
 		}
 	})
 }

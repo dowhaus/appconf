@@ -238,11 +238,7 @@ func parseDotEnvLines(data []byte) (map[string]string, error) {
 		if k == "" {
 			return nil, fmt.Errorf("line %d: empty key", lineNum)
 		}
-		val, err := parseDotEnvValue(strings.TrimSpace(v))
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", lineNum, err)
-		}
-		out[k] = val
+		out[k] = parseDotEnvValue(strings.TrimSpace(v))
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -250,17 +246,17 @@ func parseDotEnvLines(data []byte) (map[string]string, error) {
 	return out, nil
 }
 
-func parseDotEnvValue(v string) (string, error) {
+func parseDotEnvValue(v string) string {
 	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
 		inner := v[1 : len(v)-1]
 		r := strings.NewReplacer(`\n`, "\n", `\r`, "\r", `\t`, "\t", `\"`, `"`, `\\`, `\`)
-		return r.Replace(inner), nil
+		return r.Replace(inner)
 	}
 	if len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'' {
-		return v[1 : len(v)-1], nil
+		return v[1 : len(v)-1]
 	}
 	if idx := strings.Index(v, " #"); idx >= 0 {
 		v = strings.TrimSpace(v[:idx])
 	}
-	return v, nil
+	return v
 }
