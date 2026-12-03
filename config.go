@@ -268,11 +268,7 @@ func (c *Config) All() map[string]any {
 	for i := len(c.precedence) - 1; i >= 0; i-- {
 		src := c.precedence[i]
 		for nk, val := range c.layers[src] {
-			display := c.rawKeys[nk]
-			if display == "" {
-				display = nk
-			}
-			out[display] = val
+			out[c.rawKeys[nk]] = val
 		}
 	}
 	return out

@@ -16,7 +16,24 @@ jobs:
           go-version-file: go.mod
           check-latest: true
       - run: go vet ./...
-      - run: go test -race -cover ./...
+      - name: Test with 100% coverage gate
+        run: |
+          set -euo pipefail
+          pkgs=$(go list ./... | grep -Ev '/cmd(/|$)' || true)
+          cmd_pkgs=$(go list ./... | grep -E '/cmd(/|$)' || true)
+          if [ -n "$cmd_pkgs" ]; then
+            go test -race $cmd_pkgs
+          fi
+          if [ -n "$pkgs" ]; then
+            coverpkg=$(echo "$pkgs" | paste -sd, -)
+            go test -race -coverpkg="$coverpkg" -coverprofile=coverage.out $pkgs
+            go tool cover -func=coverage.out
+            total=$(go tool cover -func=coverage.out | awk '/^total:/ {print $3}')
+            if [ "$total" != "100.0%" ]; then
+              echo "::error::Coverage is $total, expected 100.0%"
+              exit 1
+            fi
+          fi
 
   semantic-pr:
     if: github.event_name == 'pull_request'
