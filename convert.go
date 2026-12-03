@@ -1,0 +1,370 @@
+package appconf
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// GetString returns the value for key as a string, or "" if unset.
+func (c *Config) GetString(key string) string {
+	v, ok, _ := c.LookupString(key)
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+// LookupString returns the value for key as a string, whether it was set, and any conversion error.
+func (c *Config) LookupString(key string) (string, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return "", false, nil
+	}
+	return scalarString(v), true, nil
+}
+
+// GetBool returns the value for key as a bool, or false if unset/invalid.
+func (c *Config) GetBool(key string) bool {
+	v, _, _ := c.LookupBool(key)
+	return v
+}
+
+// LookupBool returns the value for key as a bool, whether it was set, and any conversion error.
+func (c *Config) LookupBool(key string) (bool, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return false, false, nil
+	}
+	b, err := toBool(v)
+	return b, true, err
+}
+
+// GetInt returns the value for key as an int, or 0 if unset/invalid.
+func (c *Config) GetInt(key string) int {
+	v, _, _ := c.LookupInt(key)
+	return v
+}
+
+// LookupInt returns the value for key as an int, whether it was set, and any conversion error.
+func (c *Config) LookupInt(key string) (int, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	n, err := toInt(v)
+	return n, true, err
+}
+
+// GetInt64 returns the value for key as an int64, or 0 if unset/invalid.
+func (c *Config) GetInt64(key string) int64 {
+	v, _, _ := c.LookupInt64(key)
+	return v
+}
+
+// LookupInt64 returns the value for key as an int64, whether it was set, and any conversion error.
+func (c *Config) LookupInt64(key string) (int64, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	n, err := toInt64(v)
+	return n, true, err
+}
+
+// GetFloat64 returns the value for key as a float64, or 0 if unset/invalid.
+func (c *Config) GetFloat64(key string) float64 {
+	v, _, _ := c.LookupFloat64(key)
+	return v
+}
+
+// LookupFloat64 returns the value for key as a float64, whether it was set, and any conversion error.
+func (c *Config) LookupFloat64(key string) (float64, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	f, err := toFloat64(v)
+	return f, true, err
+}
+
+// GetDuration returns the value for key as a time.Duration, or 0 if unset/invalid.
+func (c *Config) GetDuration(key string) time.Duration {
+	v, _, _ := c.LookupDuration(key)
+	return v
+}
+
+// LookupDuration returns the value for key as a time.Duration, whether it was set, and any conversion error.
+func (c *Config) LookupDuration(key string) (time.Duration, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	d, err := toDuration(v)
+	return d, true, err
+}
+
+// GetStrings returns the value for key as a []string. Comma-separated strings
+// (common in environment variables) are split cleanly.
+func (c *Config) GetStrings(key string) []string {
+	v, _, _ := c.LookupStrings(key)
+	return v
+}
+
+// LookupStrings returns the value for key as a []string, whether it was set, and any conversion error.
+func (c *Config) LookupStrings(key string) ([]string, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return nil, false, nil
+	}
+	s, err := toStrings(v)
+	return s, true, err
+}
+
+// GetInts returns the value for key as a []int.
+func (c *Config) GetInts(key string) []int {
+	v, _, _ := c.LookupInts(key)
+	return v
+}
+
+// LookupInts returns the value for key as a []int, whether it was set, and any conversion error.
+func (c *Config) LookupInts(key string) ([]int, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return nil, false, nil
+	}
+	ints, err := toInts(v)
+	return ints, true, err
+}
+
+// GetDurations returns the value for key as a []time.Duration.
+func (c *Config) GetDurations(key string) []time.Duration {
+	v, _, _ := c.LookupDurations(key)
+	return v
+}
+
+// LookupDurations returns the value for key as a []time.Duration, whether it was set, and any conversion error.
+func (c *Config) LookupDurations(key string) ([]time.Duration, bool, error) {
+	v, ok := c.Get(key)
+	if !ok || v == nil {
+		return nil, false, nil
+	}
+	ds, err := toDurations(v)
+	return ds, true, err
+}
+
+func scalarString(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	case fmt.Stringer:
+		return x.String()
+	default:
+		return fmt.Sprint(x)
+	}
+}
+
+func toBool(v any) (bool, error) {
+	switch x := v.(type) {
+	case bool:
+		return x, nil
+	case string:
+		b, err := strconv.ParseBool(strings.TrimSpace(x))
+		if err != nil {
+			return false, err
+		}
+		return b, nil
+	case int:
+		return x != 0, nil
+	case int64:
+		return x != 0, nil
+	case float64:
+		return x != 0, nil
+	case json.Number:
+		n, err := x.Int64()
+		if err != nil {
+			return false, err
+		}
+		return n != 0, nil
+	default:
+		return false, fmt.Errorf("cannot convert %T to bool", v)
+	}
+}
+
+func toInt(v any) (int, error) {
+	n, err := toInt64(v)
+	return int(n), err
+}
+
+func toInt64(v any) (int64, error) {
+	switch x := v.(type) {
+	case int:
+		return int64(x), nil
+	case int64:
+		return x, nil
+	case int32:
+		return int64(x), nil
+	case uint:
+		return int64(x), nil
+	case uint64:
+		return int64(x), nil
+	case float64:
+		return int64(x), nil
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			return n, nil
+		}
+		f, err := x.Float64()
+		return int64(f), err
+	case string:
+		return strconv.ParseInt(strings.TrimSpace(x), 0, 64)
+	default:
+		return 0, fmt.Errorf("cannot convert %T to int64", v)
+	}
+}
+
+func toFloat64(v any) (float64, error) {
+	switch x := v.(type) {
+	case float64:
+		return x, nil
+	case float32:
+		return float64(x), nil
+	case int:
+		return float64(x), nil
+	case int64:
+		return float64(x), nil
+	case json.Number:
+		return x.Float64()
+	case string:
+		return strconv.ParseFloat(strings.TrimSpace(x), 64)
+	default:
+		return 0, fmt.Errorf("cannot convert %T to float64", v)
+	}
+}
+
+func toDuration(v any) (time.Duration, error) {
+	switch x := v.(type) {
+	case time.Duration:
+		return x, nil
+	case string:
+		return time.ParseDuration(strings.TrimSpace(x))
+	case int:
+		return time.Duration(x), nil
+	case int64:
+		return time.Duration(x), nil
+	case float64:
+		return time.Duration(x), nil
+	case json.Number:
+		n, err := x.Int64()
+		return time.Duration(n), err
+	default:
+		return 0, fmt.Errorf("cannot convert %T to duration", v)
+	}
+}
+
+func toStrings(v any) ([]string, error) {
+	switch x := v.(type) {
+	case []string:
+		return append([]string(nil), x...), nil
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, item := range x {
+			out = append(out, scalarString(item))
+		}
+		return out, nil
+	case string:
+		return splitCSV(x), nil
+	default:
+		return nil, fmt.Errorf("cannot convert %T to []string", v)
+	}
+}
+
+func toInts(v any) ([]int, error) {
+	switch x := v.(type) {
+	case []int:
+		return append([]int(nil), x...), nil
+	case []any:
+		out := make([]int, 0, len(x))
+		for _, item := range x {
+			n, err := toInt(item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, n)
+		}
+		return out, nil
+	case string:
+		parts := splitCSV(x)
+		out := make([]int, 0, len(parts))
+		for _, p := range parts {
+			n, err := toInt(p)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, n)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("cannot convert %T to []int", v)
+	}
+}
+
+func toDurations(v any) ([]time.Duration, error) {
+	switch x := v.(type) {
+	case []time.Duration:
+		return append([]time.Duration(nil), x...), nil
+	case []string:
+		out := make([]time.Duration, 0, len(x))
+		for _, item := range x {
+			d, err := toDuration(item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, d)
+		}
+		return out, nil
+	case []any:
+		out := make([]time.Duration, 0, len(x))
+		for _, item := range x {
+			d, err := toDuration(item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, d)
+		}
+		return out, nil
+	case string:
+		parts := splitCSV(x)
+		out := make([]time.Duration, 0, len(parts))
+		for _, p := range parts {
+			d, err := toDuration(p)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, d)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("cannot convert %T to []time.Duration", v)
+	}
+}
+
+func splitCSV(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	raw := strings.Split(s, ",")
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
