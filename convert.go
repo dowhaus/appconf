@@ -3,6 +3,7 @@ package appconf
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -208,11 +209,29 @@ func toInt64(v any) (int64, error) {
 		return x, nil
 	case int32:
 		return int64(x), nil
+	case int16:
+		return int64(x), nil
+	case int8:
+		return int64(x), nil
 	case uint:
+		if uint64(x) > math.MaxInt64 {
+			return 0, fmt.Errorf("uint value %d overflows int64", x)
+		}
 		return int64(x), nil
 	case uint64:
+		if x > math.MaxInt64 {
+			return 0, fmt.Errorf("uint64 value %d overflows int64", x)
+		}
+		return int64(x), nil
+	case uint32:
+		return int64(x), nil
+	case uint16:
+		return int64(x), nil
+	case uint8:
 		return int64(x), nil
 	case float64:
+		return int64(x), nil
+	case float32:
 		return int64(x), nil
 	case json.Number:
 		if n, err := x.Int64(); err == nil {
@@ -224,6 +243,48 @@ func toInt64(v any) (int64, error) {
 		return strconv.ParseInt(strings.TrimSpace(x), 0, 64)
 	default:
 		return 0, fmt.Errorf("cannot convert %T to int64", v)
+	}
+}
+
+func toUint64(v any) (uint64, error) {
+	switch x := v.(type) {
+	case uint:
+		return uint64(x), nil
+	case uint64:
+		return x, nil
+	case uint32:
+		return uint64(x), nil
+	case uint16:
+		return uint64(x), nil
+	case uint8:
+		return uint64(x), nil
+	case int:
+		if x < 0 {
+			return 0, fmt.Errorf("negative value %d cannot convert to uint64", x)
+		}
+		return uint64(x), nil
+	case int64:
+		if x < 0 {
+			return 0, fmt.Errorf("negative value %d cannot convert to uint64", x)
+		}
+		return uint64(x), nil
+	case float64:
+		if x < 0 {
+			return 0, fmt.Errorf("negative value %g cannot convert to uint64", x)
+		}
+		return uint64(x), nil
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			if n < 0 {
+				return 0, fmt.Errorf("negative value %d cannot convert to uint64", n)
+			}
+			return uint64(n), nil
+		}
+		return strconv.ParseUint(x.String(), 0, 64)
+	case string:
+		return strconv.ParseUint(strings.TrimSpace(x), 0, 64)
+	default:
+		return 0, fmt.Errorf("cannot convert %T to uint64", v)
 	}
 }
 
@@ -284,73 +345,53 @@ func toStrings(v any) ([]string, error) {
 }
 
 func toInts(v any) ([]int, error) {
-	switch x := v.(type) {
-	case []int:
-		return append([]int(nil), x...), nil
-	case []any:
-		out := make([]int, 0, len(x))
-		for _, item := range x {
-			n, err := toInt(item)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, n)
-		}
-		return out, nil
-	case string:
-		parts := splitCSV(x)
-		out := make([]int, 0, len(parts))
-		for _, p := range parts {
-			n, err := toInt(p)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, n)
-		}
-		return out, nil
-	default:
-		return nil, fmt.Errorf("cannot convert %T to []int", v)
+	if s, ok := v.([]int64); ok {
+		return mapSlice(s, func(n int64) (int, error) { return int(n), nil })
 	}
+	return toTypedSlice(v, "int", toInt)
+}
+
+func toInt64s(v any) ([]int64, error) {
+	return toTypedSlice(v, "int64", toInt64)
+}
+
+func toFloat64s(v any) ([]float64, error) {
+	return toTypedSlice(v, "float64", toFloat64)
+}
+
+func toBools(v any) ([]bool, error) {
+	return toTypedSlice(v, "bool", toBool)
 }
 
 func toDurations(v any) ([]time.Duration, error) {
+	return toTypedSlice(v, "time.Duration", toDuration)
+}
+
+func toTypedSlice[T any](v any, typeName string, conv func(any) (T, error)) ([]T, error) {
 	switch x := v.(type) {
-	case []time.Duration:
-		return append([]time.Duration(nil), x...), nil
+	case []T:
+		return append([]T(nil), x...), nil
 	case []string:
-		out := make([]time.Duration, 0, len(x))
-		for _, item := range x {
-			d, err := toDuration(item)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, d)
-		}
-		return out, nil
+		return mapSlice(x, func(s string) (T, error) { return conv(s) })
 	case []any:
-		out := make([]time.Duration, 0, len(x))
-		for _, item := range x {
-			d, err := toDuration(item)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, d)
-		}
-		return out, nil
+		return mapSlice(x, conv)
 	case string:
-		parts := splitCSV(x)
-		out := make([]time.Duration, 0, len(parts))
-		for _, p := range parts {
-			d, err := toDuration(p)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, d)
-		}
-		return out, nil
+		return mapSlice(splitCSV(x), func(s string) (T, error) { return conv(s) })
 	default:
-		return nil, fmt.Errorf("cannot convert %T to []time.Duration", v)
+		return nil, fmt.Errorf("cannot convert %T to []%s", v, typeName)
 	}
+}
+
+func mapSlice[In, Out any](in []In, fn func(In) (Out, error)) ([]Out, error) {
+	out := make([]Out, 0, len(in))
+	for _, item := range in {
+		v, err := fn(item)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 func splitCSV(s string) []string {

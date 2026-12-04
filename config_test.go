@@ -3,6 +3,7 @@ package appconf_test
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -586,7 +587,7 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 				X []time.Duration `appconf:"bad_slice"`
 			}{}},
 			{"unsup_slice", &struct {
-				X []float64 `appconf:"unsup_slice"`
+				X []struct{} `appconf:"unsup_slice"`
 			}{}},
 		} {
 			if err := cfg.Unmarshal(tc.dst); err == nil {
@@ -609,6 +610,7 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 		noPrefix := appconf.New()
 		noPrefix.SetDefault("appconf_cov_z", "1")
 		noPrefix.SetDefault("appconf_cov_a", "2")
+		noPrefix.SetDefault("appconf_cov_nil", nil)
 		t.Cleanup(func() {
 			_ = os.Unsetenv("APPCONF_COV_Z")
 			_ = os.Unsetenv("APPCONF_COV_A")
@@ -623,6 +625,176 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 		badEnvCfg.SetDefault("bad=key", "1")
 		if err := badEnvCfg.ApplyToEnv(); err == nil {
 			t.Fatal("expected ApplyToEnv error for invalid env var name")
+		}
+	})
+
+	t.Run("code review fixes", func(t *testing.T) {
+		// Zero-value Config is safe without New().
+		var zero appconf.Config
+		zero.SetDefault("k", "v")
+		zero.LoadEnv()
+		if zero.GetString("k") != "v" || zero.All()["k"] != "v" {
+			t.Fatalf("unexpected zero-value Config behavior: %v", zero.All())
+		}
+
+		// Prefix normalization strips trailing separators after replacer.
+		pCfg := appconf.New(appconf.WithEnvPrefix("my-app-"))
+		if pCfg.EnvPrefix() != "MY_APP" {
+			t.Fatalf("expected MY_APP, got %q", pCfg.EnvPrefix())
+		}
+
+		// Trailing JSON data is rejected.
+		if _, err := appconf.ParseJSON([]byte(`{"a":1} trailing`)); err == nil {
+			t.Fatal("expected ParseJSON error on trailing data")
+		}
+
+		// JSON null values are skipped during Unmarshal and WithSetEnv export.
+		const nullEnvKey = "TEST_APPCONF_NULL_KEY"
+		t.Cleanup(func() { _ = os.Unsetenv(nullEnvKey) })
+		nullCfg, err := appconf.ParseJSON([]byte(`{"null_key":null,"keep":"ok"}`), appconf.WithEnvPrefix("TEST_APPCONF"), appconf.WithSetEnv(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := os.LookupEnv(nullEnvKey); exists {
+			t.Fatal("nil JSON value should not be exported to env")
+		}
+		type NullTarget struct {
+			NullKey string `json:"null_key"`
+			Keep    string `json:"keep"`
+		}
+		nt := NullTarget{NullKey: "preset"}
+		if err := nullCfg.Unmarshal(&nt); err != nil {
+			t.Fatal(err)
+		}
+		if nt.NullKey != "preset" || nt.Keep != "ok" {
+			t.Fatalf("expected NullKey preserved as preset, got %+v", nt)
+		}
+
+		// Additional integer widths, overflow checks, uints, slices, and tagged embedded structs.
+		type TagList []string
+		type EmbeddedTagged struct {
+			Host string `appconf:"host"`
+		}
+		type ReviewTarget struct {
+			EmbeddedTagged `appconf:"db"`
+			Tags           TagList   `appconf:"tags"`
+			I64s           []int64   `appconf:"i64s"`
+			F64s           []float64 `appconf:"f64s"`
+			Bools          []bool    `appconf:"bools"`
+			U              uint      `appconf:"u"`
+			U8             uint8     `appconf:"u8"`
+			U16            uint16    `appconf:"u16"`
+			U32            uint32    `appconf:"u32"`
+			U64            uint64    `appconf:"u64"`
+		}
+		rc := appconf.New()
+		rc.SetDefault("db.host", "pg.local")
+		rc.SetDefault("tags", "x, y")
+		rc.SetDefault("i64s", []int64{10, 20})
+		rc.SetDefault("f64s", "1.5, 2.5")
+		rc.SetDefault("bools", "true, false")
+		rc.SetDefault("u", uint(1))
+		rc.SetDefault("u8", uint8(8))
+		rc.SetDefault("u16", uint16(16))
+		rc.SetDefault("u32", uint32(32))
+		rc.SetDefault("u_from_u64", uint64(64))
+		rc.SetDefault("u64", json.Number("64"))
+		rc.SetDefault("u_from_int", 7)
+		rc.SetDefault("u_from_i64", int64(9))
+		rc.SetDefault("u_from_f64", float64(11))
+		rc.SetDefault("u_from_str", "12")
+		rc.SetDefault("u_from_jnum_huge", json.Number("18446744073709551615"))
+		rc.SetDefault("i8_val", int8(8))
+		rc.SetDefault("i16_val", int16(16))
+		rc.SetDefault("f32_val", float32(3.5))
+		rc.SetDefault("int64_slice_for_ints", []int64{1, 2, 3})
+
+		if rc.GetInt64("i8_val") != 8 || rc.GetInt64("i16_val") != 16 || rc.GetInt64("u8") != 8 || rc.GetInt64("u16") != 16 || rc.GetInt64("u32") != 32 || rc.GetInt64("f32_val") != 3 {
+			t.Fatalf("unexpected integer conversions")
+		}
+		if !reflect.DeepEqual(rc.GetInts("int64_slice_for_ints"), []int{1, 2, 3}) {
+			t.Fatalf("unexpected GetInts from []int64: %v", rc.GetInts("int64_slice_for_ints"))
+		}
+
+		var rt ReviewTarget
+		if err := rc.Unmarshal(&rt); err != nil {
+			t.Fatal(err)
+		}
+		if rt.Host != "pg.local" || !reflect.DeepEqual(rt.Tags, TagList{"x", "y"}) ||
+			!reflect.DeepEqual(rt.I64s, []int64{10, 20}) ||
+			!reflect.DeepEqual(rt.F64s, []float64{1.5, 2.5}) ||
+			!reflect.DeepEqual(rt.Bools, []bool{true, false}) ||
+			rt.U != 1 || rt.U8 != 8 || rt.U16 != 16 || rt.U32 != 32 || rt.U64 != 64 {
+			t.Fatalf("unexpected ReviewTarget: %+v", rt)
+		}
+
+		// uint64/uint -> int64 overflow errors.
+		rc.SetDefault("too_big_u", uint(math.MaxUint64))
+		rc.SetDefault("too_big_u64", uint64(math.MaxUint64))
+		if _, _, err := rc.LookupInt64("too_big_u"); err == nil {
+			t.Fatal("expected uint overflow error")
+		}
+		if _, _, err := rc.LookupInt64("too_big_u64"); err == nil {
+			t.Fatal("expected uint64 overflow error")
+		}
+
+		// Signed/unsigned/float overflow & negative-uint & invalid uint64 conversions.
+		rc.SetDefault("neg_int", -1)
+		rc.SetDefault("neg_i64", int64(-2))
+		rc.SetDefault("neg_f64", float64(-3.0))
+		rc.SetDefault("neg_jnum", json.Number("-4"))
+		rc.SetDefault("bad_uint_type", struct{}{})
+		rc.SetDefault("big_i8", 300)
+		rc.SetDefault("big_u8", 300)
+		rc.SetDefault("big_f32", math.MaxFloat64)
+
+		for _, tc := range []struct {
+			name string
+			dst  any
+		}{
+			{"neg_int", &struct {
+				X uint `appconf:"neg_int"`
+			}{}},
+			{"neg_i64", &struct {
+				X uint `appconf:"neg_i64"`
+			}{}},
+			{"neg_f64", &struct {
+				X uint `appconf:"neg_f64"`
+			}{}},
+			{"neg_jnum", &struct {
+				X uint `appconf:"neg_jnum"`
+			}{}},
+			{"bad_uint_type", &struct {
+				X uint `appconf:"bad_uint_type"`
+			}{}},
+			{"big_i8", &struct {
+				X int8 `appconf:"big_i8"`
+			}{}},
+			{"big_u8", &struct {
+				X uint8 `appconf:"big_u8"`
+			}{}},
+			{"big_f32", &struct {
+				X float32 `appconf:"big_f32"`
+			}{}},
+		} {
+			if err := rc.Unmarshal(tc.dst); err == nil {
+				t.Fatalf("%s: expected error", tc.name)
+			}
+		}
+
+		var uExtra struct {
+			A uint   `appconf:"u_from_int"`
+			B uint64 `appconf:"u_from_i64"`
+			C uint64 `appconf:"u_from_f64"`
+			D uint64 `appconf:"u_from_str"`
+			E uint64 `appconf:"u_from_jnum_huge"`
+			F uint64 `appconf:"u_from_u64"`
+		}
+		if err := rc.Unmarshal(&uExtra); err != nil {
+			t.Fatal(err)
+		}
+		if uExtra.A != 7 || uExtra.B != 9 || uExtra.C != 11 || uExtra.D != 12 || uExtra.E != math.MaxUint64 || uExtra.F != 64 {
+			t.Fatalf("unexpected uExtra: %+v", uExtra)
 		}
 	})
 }

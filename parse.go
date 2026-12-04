@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +128,10 @@ func (c *Config) ParseJSON(data []byte) error {
 	if err := dec.Decode(&m); err != nil {
 		return fmt.Errorf("appconf: parse json: %w", err)
 	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("appconf: parse json: unexpected trailing data")
+	}
 	return c.ingestMap(m, SourceFile)
 }
 
@@ -188,7 +193,7 @@ func (c *Config) ingestMap(m map[string]any, src Source) error {
 	prefix := c.envPrefix
 	for k, v := range flat {
 		c.setLocked(k, v, src)
-		if setEnv {
+		if setEnv && v != nil {
 			_ = os.Setenv(envName(prefix, k), scalarString(v))
 		}
 	}
