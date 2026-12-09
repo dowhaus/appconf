@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/dowhaus/appconf/compare/v0.1.0...v0.1.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update go module directive to v1.27.5 ([#10](https://github.com/dowhaus/appconf/issues/10)) ([fa497e6](https://github.com/dowhaus/appconf/commit/fa497e6496df8047d1998178f7de462a84974cbe))
+
 ## 0.1.0 (2026-12-04)
 
 
