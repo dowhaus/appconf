@@ -796,5 +796,14 @@ func TestCoverageEdgeCasesAndErrors(t *testing.T) {
 		if uExtra.A != 7 || uExtra.B != 9 || uExtra.C != 11 || uExtra.D != 12 || uExtra.E != math.MaxUint64 || uExtra.F != 64 {
 			t.Fatalf("unexpected uExtra: %+v", uExtra)
 		}
+
+		// Invalid conversion returns zero value while logging, and invalid env export keys are tolerated.
+		rc.SetDefault("bad_int_lookup", "not-an-int")
+		if got := rc.GetInt("bad_int_lookup"); got != 0 {
+			t.Fatalf("expected 0 on invalid int, got %d", got)
+		}
+		if _, err := appconf.ParseJSON([]byte(`{"bad=key":"1"}`), appconf.WithSetEnv(true)); err != nil {
+			t.Fatalf("unexpected ParseJSON error: %v", err)
+		}
 	})
 }
