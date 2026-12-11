@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/dowhaus/appconf/compare/v0.1.1...v0.1.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **lint:** handle errors explicitly without blank assignments ([#12](https://github.com/dowhaus/appconf/issues/12)) ([3ca9e04](https://github.com/dowhaus/appconf/commit/3ca9e0471db084c21595022f419e1ab230228800))
+
 ## [0.1.1](https://github.com/dowhaus/appconf/compare/v0.1.0...v0.1.1) (2026-12-09)
 
 
