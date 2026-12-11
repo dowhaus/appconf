@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,7 +175,7 @@ func (c *Config) ParseDotEnv(data []byte) error {
 		c.setLocked(key, v, SourceDotEnv)
 		if setEnv {
 			// Preserve explicit dotenv key name when exporting to os.Environ.
-			_ = os.Setenv(k, v)
+			setEnvVar(k, v)
 		}
 	}
 	c.mu.Unlock()
@@ -194,11 +195,17 @@ func (c *Config) ingestMap(m map[string]any, src Source) error {
 	for k, v := range flat {
 		c.setLocked(k, v, src)
 		if setEnv && v != nil {
-			_ = os.Setenv(envName(prefix, k), scalarString(v))
+			setEnvVar(envName(prefix, k), scalarString(v))
 		}
 	}
 	c.mu.Unlock()
 	return nil
+}
+
+func setEnvVar(key, val string) {
+	if err := os.Setenv(key, val); err != nil {
+		slog.Debug("setenv failed", "key", key, "err", err)
+	}
 }
 
 func flattenMap(prefix string, src map[string]any, dst map[string]any) {

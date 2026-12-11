@@ -3,19 +3,26 @@ package appconf
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// GetString returns the value for key as a string, or "" if unset.
-func (c *Config) GetString(key string) string {
-	v, ok, _ := c.LookupString(key)
-	if !ok {
-		return ""
+func lookupOrZero[T any](key string, fn func(string) (T, bool, error)) T {
+	v, _, err := fn(key)
+	if err != nil {
+		slog.Debug("config lookup failed", "key", key, "err", err)
+		var zero T
+		return zero
 	}
 	return v
+}
+
+// GetString returns the value for key as a string, or "" if unset.
+func (c *Config) GetString(key string) string {
+	return lookupOrZero(key, c.LookupString)
 }
 
 // LookupString returns the value for key as a string, whether it was set, and any conversion error.
@@ -29,8 +36,7 @@ func (c *Config) LookupString(key string) (string, bool, error) {
 
 // GetBool returns the value for key as a bool, or false if unset/invalid.
 func (c *Config) GetBool(key string) bool {
-	v, _, _ := c.LookupBool(key)
-	return v
+	return lookupOrZero(key, c.LookupBool)
 }
 
 // LookupBool returns the value for key as a bool, whether it was set, and any conversion error.
@@ -45,8 +51,7 @@ func (c *Config) LookupBool(key string) (bool, bool, error) {
 
 // GetInt returns the value for key as an int, or 0 if unset/invalid.
 func (c *Config) GetInt(key string) int {
-	v, _, _ := c.LookupInt(key)
-	return v
+	return lookupOrZero(key, c.LookupInt)
 }
 
 // LookupInt returns the value for key as an int, whether it was set, and any conversion error.
@@ -61,8 +66,7 @@ func (c *Config) LookupInt(key string) (int, bool, error) {
 
 // GetInt64 returns the value for key as an int64, or 0 if unset/invalid.
 func (c *Config) GetInt64(key string) int64 {
-	v, _, _ := c.LookupInt64(key)
-	return v
+	return lookupOrZero(key, c.LookupInt64)
 }
 
 // LookupInt64 returns the value for key as an int64, whether it was set, and any conversion error.
@@ -77,8 +81,7 @@ func (c *Config) LookupInt64(key string) (int64, bool, error) {
 
 // GetFloat64 returns the value for key as a float64, or 0 if unset/invalid.
 func (c *Config) GetFloat64(key string) float64 {
-	v, _, _ := c.LookupFloat64(key)
-	return v
+	return lookupOrZero(key, c.LookupFloat64)
 }
 
 // LookupFloat64 returns the value for key as a float64, whether it was set, and any conversion error.
@@ -93,8 +96,7 @@ func (c *Config) LookupFloat64(key string) (float64, bool, error) {
 
 // GetDuration returns the value for key as a time.Duration, or 0 if unset/invalid.
 func (c *Config) GetDuration(key string) time.Duration {
-	v, _, _ := c.LookupDuration(key)
-	return v
+	return lookupOrZero(key, c.LookupDuration)
 }
 
 // LookupDuration returns the value for key as a time.Duration, whether it was set, and any conversion error.
@@ -110,8 +112,7 @@ func (c *Config) LookupDuration(key string) (time.Duration, bool, error) {
 // GetStrings returns the value for key as a []string. Comma-separated strings
 // (common in environment variables) are split cleanly.
 func (c *Config) GetStrings(key string) []string {
-	v, _, _ := c.LookupStrings(key)
-	return v
+	return lookupOrZero(key, c.LookupStrings)
 }
 
 // LookupStrings returns the value for key as a []string, whether it was set, and any conversion error.
@@ -126,8 +127,7 @@ func (c *Config) LookupStrings(key string) ([]string, bool, error) {
 
 // GetInts returns the value for key as a []int.
 func (c *Config) GetInts(key string) []int {
-	v, _, _ := c.LookupInts(key)
-	return v
+	return lookupOrZero(key, c.LookupInts)
 }
 
 // LookupInts returns the value for key as a []int, whether it was set, and any conversion error.
@@ -142,8 +142,7 @@ func (c *Config) LookupInts(key string) ([]int, bool, error) {
 
 // GetDurations returns the value for key as a []time.Duration.
 func (c *Config) GetDurations(key string) []time.Duration {
-	v, _, _ := c.LookupDurations(key)
-	return v
+	return lookupOrZero(key, c.LookupDurations)
 }
 
 // LookupDurations returns the value for key as a []time.Duration, whether it was set, and any conversion error.
